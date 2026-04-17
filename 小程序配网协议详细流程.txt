@@ -1,0 +1,643 @@
+====================================================================================================
+蓝牙WiFi配网协议详细流程 - 供Flutter复刻使用
+====================================================================================================
+
+目录:
+1. 协议概述
+2. 蓝牙连接阶段
+3. 密钥协商阶段
+4. WiFi配置阶段
+5. 数据包格式详解
+6. 加密算法详解
+7. 错误处理
+8. 常量定义
+
+
+====================================================================================================
+1. 协议概述
+====================================================================================================
+
+本协议用于通过蓝牙(BLE)为WiFi设备配置网络参数。
+
+核心流程：
+  1. 建立BLE连接
+  2. 发现服务和特征值
+  3. RSA密钥交换（协商AES密钥）
+  4. AES加密传输WiFi配置信息
+  5. 接收配置结果
+
+安全机制：
+  - 使用RSA 1024位密钥交换AES密钥
+  - 使用AES-ECB模式加密通信数据
+  - 使用CRC8校验数据完整性
+
+
+====================================================================================================
+2. 蓝牙连接阶段
+====================================================================================================
+
+2.1 扫描设备
+  - 使用标准BLE扫描API
+  - 筛选目标设备（可通过设备名称或广播数据识别）
+
+2.2 连接设备
+  方法: createBLEConnection(deviceId)
+  - deviceId: 扫描到的设备ID
+  - 超时: 约10秒
+  - 重试机制: 连接失败最多重试5次，每次间隔约1-4秒
+
+2.3 发现服务
+  方法: getBLEDeviceServices(deviceId)
+  - 目标Service UUID: 1824 (定义在 app.globalData.uuidServiceWiFi)
+  - 注意: UUID匹配时需忽略大小写
+
+2.4 发现特征值
+  方法: getBLEDeviceCharacteristics(deviceId, serviceId)
+  - 目标Characteristic UUID: 2ABC (定义在 app.globalData.uuidCharacteristicWrite)
+  - 需要的特征值属性: indicate 或 notify
+
+2.5 订阅特征值通知
+  方法: notifyBLECharacteristicValueChange(deviceId, serviceId, charcId)
+  - state: true (启用通知)
+  - 订阅后可接收设备发送的数据
+
+2.6 监听特征值变化
+  回调: onBLECharacteristicValueChange
+  - 过滤: 只处理UUID为2ABC的特征值数据
+  - 所有接收到的数据都传递给 handleCharacteristicData() 处理
+
+2.7 监听连接状态变化
+  回调: onBLEConnectionStateChange
+  - 当 connected=false 时，触发断线处理
+  - 断线时停止所有定时器，调用 onDisconnectedCallback
+
+
+====================================================================================================
+3. 密钥协商阶段
+====================================================================================================
+
+目的: 使用RSA加密交换AES密钥，后续通信使用AES加密
+
+3.1 生成RSA密钥对
+  - 算法: RSA 1024位
+  - 格式: PEM格式，包含-----BEGIN RSA PUBLIC KEY-----等头尾
+  - 实现: 使用JSEncrypt库
+
+  生成步骤:
+    1. 创建JSEncrypt实例，设置密钥长度为1024位
+    2. 调用getKey()生成密钥对
+    3. 获取公钥和私钥
+
+3.2 提取公钥
+  输入: RSA密钥对 [publicKey, privateKey]
+  输出: Base64编码的公钥字符串
+
+  处理步骤:
+    1. 从公钥PEM中提取实际密钥内容（去除-----*** RSA **** KEY-----头尾）
+    2. 去除所有空白字符（换行、回车、制表符、空格）
+    3. 得到纯净的Base64公钥字符串
+
+3.3 构建密钥协商请求
+  命令码(CMD): 0x0F (PACKET_CMD_KEY_EXCHANGE)
+  加密标志: 0x00 (不加密，明文传输公钥)
+
+  TLV数据:
+    Type: 0x09 (PACKET_TLV_TYPE_PUB_KEY)
+    Length: 公钥字节长度
+    Value: Base64解码后的公钥二进制数据
+
+  数据包构建:
+    1. 创建MessageEncode对象
+    2. 调用putBytesValue(0x09, pubkeyBuffer)添加公钥
+    3. 调用encode(0x0F, false, null)编码数据包
+    4. 调用getMessagePacketList()获取数据包列表
+
+3.4 发送密钥协商请求
+  方法: gattWrite()
+  - 将所有数据包按顺序写入蓝牙特征值
+  - 每个包写入后等待成功回调再写入下一个
+  - 发送完成后启动10秒超时定时器
+
+3.5 接收密钥协商响应
+  响应命令码: 0x8F (PACKET_RESP_CMD_KEY_EXCHANGE)
+
+  处理流程:
+    1. 接收数据包，检查CRC8校验
+    2. 按序列号(SEQ)排序并组装完整数据
+    3. 解析TLV数据
+
+  响应TLV数据:
+    Type: 0x87 (PACKET_RESP_TLV_TYPE_PUB_ENC_KEY)
+    Length: 加密密钥长度
+    Value: RSA加密的AES密钥（128位，16字节）
+
+3.6 解密AES密钥
+  方法: decryptByRsaPrikey(rsaKeys, encrypted)
+
+  输入:
+    - rsaKeys: [publicKey, privateKey] 原始密钥对
+    - encrypted: 设备返回的加密密钥
+
+  解密步骤:
+    1. 将encrypted转为字符串
+    2. Base64编码该字符串
+    3. 使用RSA私钥解密
+    4. 将解密结果转为Uint8Array，再转为ArrayBuffer
+    5. 得到的就是AES密钥（16字节）
+
+  保存: 将AES密钥保存到客户端状态中
+  设置: encrypt = true (后续通信都使用AES加密)
+
+
+====================================================================================================
+4. WiFi配置阶段
+====================================================================================================
+
+前提: 已完成密钥协商，拥有AES密钥
+
+4.1 准备WiFi参数
+  创建BleWiFiStaParams对象:
+    - ssid: WiFi名称（字符串，最大32字节）
+    - password: WiFi密码（字符串，最大64字节）
+    - bssid: WiFi MAC地址（字符串，格式"AA:BB:CC:DD:EE:FF"）
+
+4.2 构建配置请求
+  命令码(CMD): 0x0A (PACKET_CMD_CONFIG_STA)
+  加密标志: 0x80 (使用AES加密)
+
+  TLV数据:
+    1. SSID (如果提供)
+       Type: 0x01 (PACKET_TLV_TYPE_AP_SSID)
+       Length: SSID UTF-8编码字节数
+       Value: SSID的UTF-8编码字节
+
+    2. Password (如果提供)
+       Type: 0x02 (PACKET_TLV_TYPE_AP_PASSWORD)
+       Length: 密码UTF-8编码字节数
+       Value: 密码的UTF-8编码字节
+
+    3. BSSID (如果提供)
+       Type: 0x03 (PACKET_TLV_TYPE_AP_BSSID)
+       Length: 6
+       Value: MAC地址的二进制形式（去除冒号后的hex解码）
+
+  数据构建步骤:
+    1. 创建MessageEncode对象
+    2. 如果有SSID，调用putStringValue(0x01, ssid)
+    3. 如果有密码，调用putStringValue(0x02, password)
+    4. 如果有BSSID，将hex字符串解码为6字节，调用putBytesValue(0x03, bssidBuf)
+    5. 调用encode(0x0A, true, aesKey)编码数据包（会进行AES加密）
+
+4.3 AES加密处理
+  在encode()函数中自动执行:
+    1. 将所有TLV数据序列化为字节数组
+    2. 使用AES-ECB模式加密
+    3. 密钥: 从密钥协商阶段获得的16字节AES密钥
+    4. 填充: PKCS7
+    5. 将加密后的数据进行分包
+
+  AES加密详细步骤:
+    输入: 明文TLV数据字节数组
+    步骤:
+      1. 将字节数组转为hex字符串
+      2. 将AES密钥转为hex字符串
+      3. 使用CryptoJS.AES.encrypt()
+         - mode: ECB
+         - padding: Pkcs7
+      4. 提取密文的ciphertext
+      5. 转为hex字符串
+      6. 解码为字节数组
+
+4.4 发送配置请求
+  方法: gattWrite()
+  - 按顺序写入所有数据包
+  - 发送完成后启动50秒超时定时器
+
+4.5 接收配置响应
+  响应命令码: 0x8A (PACKET_RESP_CMD_CONFIG_STA)
+
+  处理流程:
+    1. 接收并组装所有数据包
+    2. 检查加密标志(0x80)
+    3. 使用AES密钥解密数据
+    4. 解析TLV数据
+
+  响应TLV数据:
+    1. 错误码 (必有)
+       Type: 0x81 (PACKET_RESP_TLV_TYPE_ERROR_ID)
+       Length: 1
+       Value: 状态码 (0=成功)
+
+    2. MAC地址 (成功时)
+       Type: 0x83 (PACKET_RESP_TLV_TYPE_MAC)
+       Length: 6
+       Value: 设备的MAC地址
+
+    3. IP地址 (成功时)
+       Type: 0x82 (PACKET_RESP_TLV_TYPE_IP_ADDR)
+       Length: 4
+       Value: 设备的IP地址（4字节）
+
+4.6 AES解密处理
+  输入: 密文数据
+  步骤:
+    1. 将密文转为hex字符串
+    2. 将AES密钥转为hex字符串
+    3. 使用CryptoJS.AES.decrypt()
+       - mode: ECB
+       - padding: Pkcs7
+    4. 将解密结果转为hex字符串
+    5. 解码为字节数组
+
+4.7 解析响应结果
+  创建BleWiFiConfigStaResult对象:
+    - getStatus(): 返回错误码（0=成功）
+    - getMac(): 返回MAC地址字符串（格式: AA:BB:CC:DD:EE:FF）
+    - getIpAddress(): 返回IP地址字符串（格式: 192.168.1.1）
+
+
+====================================================================================================
+5. 数据包格式详解
+====================================================================================================
+
+5.1 数据包结构 (MessagePacket)
+  ┌────┬────┬──────┬────┬─────────┬──────┐
+  │CMD │SEQ │FLAG  │ NO │ PAYLOAD │ CRC8 │
+  │1B  │1B  │1B    │1B  │ 0-14B   │ 1B   │
+  └────┴────┴──────┴────┴─────────┴──────┘
+
+  字段说明:
+    CMD:     命令码
+             请求命令: 0x0A-0x10
+             响应命令: 0x8A-0x90 (请求命令 | 0x80)
+
+    SEQ:     序列号
+             发送时从0开始递增
+             接收时用于数据包排序和去重
+
+    FLAG:    标志位
+             bit7 (0x80): 加密标志，1=加密
+             bit6 (0x40): ACK标志
+             bit5 (0x20): 最后一包标志，0=还有后续包，1=最后一包
+             bit4-0: 保留
+
+    NO:      包序号
+             用于分包传输，从0开始递增
+
+    PAYLOAD: 有效载荷
+             最大14字节（受BLE MTU限制）
+
+    CRC8:    校验码
+             从CMD到PAYLOAD最后一个字节的所有数据计算CRC8
+
+5.2 CRC8计算
+  查表法，初始值为0
+
+  function calCRC8(buffer, offset, len, first):
+    crc8Table = [0x00, 0x91, 0xe3, 0x72, ...] // 256字节查找表
+    crc8 = first
+    for i from offset to offset + len - 1:
+      crc8 = crc8Table[crc8 ^ buffer[i]]
+    return crc8
+
+5.3 TLV编码格式
+  用于Payload中的数据编码
+
+  ┌──────┬────────┬─────────┐
+  │ TYPE │ LENGTH │ VALUE   │
+  │ 1B   │ 1B     │ 0-255B  │
+  └──────┴────────┴─────────┘
+
+  TYPE定义:
+
+  请求类型:
+    0x01: SSID (PACKET_TLV_TYPE_AP_SSID)
+    0x02: Password (PACKET_TLV_TYPE_AP_PASSWORD)
+    0x03: BSSID (PACKET_TLV_TYPE_AP_BSSID)
+    0x04: SoftAP SSID
+    0x05: SoftAP Password
+    0x06: SoftAP Max Connection
+    0x07: SoftAP Auth Mode
+    0x08: SoftAP Channel
+    0x09: Public Key (PACKET_TLV_TYPE_PUB_KEY)
+
+  响应类型:
+    0x81: Error ID (PACKET_RESP_TLV_TYPE_ERROR_ID)
+    0x82: IP Address (PACKET_RESP_TLV_TYPE_IP_ADDR)
+    0x83: MAC Address (PACKET_RESP_TLV_TYPE_MAC)
+    0x84: SoftAP IP Address
+    0x85: SoftAP MAC
+    0x86: WiFi Scan Result
+    0x87: Encrypted Key (PACKET_RESP_TLV_TYPE_PUB_ENC_KEY)
+
+5.4 分包传输
+  当数据超过14字节时，需要分包传输:
+
+  encode()函数处理:
+    1. 计算总数据长度
+    2. 每次取最多14字节作为一个包
+    3. 设置包序号(NO): 0, 1, 2, ...
+    4. 设置最后一包标志:
+       - 非最后一包: FLAG |= 0x20
+       - 最后一包: FLAG &= ~0x20
+    5. 所有包使用相同的序列号(SEQ)
+    6. 每个包独立计算CRC8
+
+  接收处理:
+    1. 按序列号(SEQ)收集所有包
+    2. 按包序号(NO)排序
+    3. 合并所有PAYLOAD
+    4. 解析TLV数据
+
+
+====================================================================================================
+6. 加密算法详解
+====================================================================================================
+
+6.1 RSA密钥交换
+
+  密钥生成:
+    - 算法: RSA
+    - 密钥长度: 1024位
+    - 格式: PKCS#1 PEM格式
+    - 库: JSEncrypt (或使用Flutter的pointycastle库)
+
+  公钥格式:
+    -----BEGIN RSA PUBLIC KEY-----
+    [Base64编码的公钥数据]
+    -----END RSA PUBLIC KEY-----
+
+  私钥格式:
+    -----BEGIN RSA PRIVATE KEY-----
+    [Base64编码的私钥数据]
+    -----END RSA PRIVATE KEY-----
+
+  公钥提取:
+    1. 获取公钥PEM字符串
+    2. 去除头尾标记
+    3. 去除所有空白字符
+    4. 得到纯净的Base64字符串
+
+  设备加密:
+    - 设备使用公钥加密16字节AES密钥
+    - 加密结果长度: 128字节（1024位）
+    - 返回格式: TLV Type=0x87
+
+  客户端解密:
+    1. 接收加密的密钥数据
+    2. 转为字符串
+    3. Base64编码
+    4. 使用RSA私钥解密
+    5. 解密结果转为字节数组
+    6. 得到16字节AES密钥
+
+6.2 AES数据加密
+
+  算法参数:
+    - 算法: AES
+    - 模式: ECB (Electronic Codebook)
+    - 密钥长度: 128位 (16字节)
+    - 填充: PKCS7
+
+  加密流程:
+    1. 准备明文数据（TLV编码的字节数组）
+    2. 准备密钥（16字节）
+    3. 将数据转为hex字符串
+    4. 将密钥转为hex字符串
+    5. 使用AES-ECB-PKCS7加密
+    6. 输出密文hex字符串
+    7. 转为字节数组
+
+  解密流程:
+    1. 准备密文数据
+    2. 准备密钥（16字节）
+    3. 将密文转为hex字符串
+    4. 将密钥转为hex字符串
+    5. 使用AES-ECB-PKCS7解密
+    6. 输出明文hex字符串
+    7. 转为字节数组
+
+  Flutter实现建议:
+    - 使用encrypt包或flutter_tea包
+    - 或使用pointycastle底层库
+
+
+====================================================================================================
+7. 错误处理
+====================================================================================================
+
+7.1 错误码定义
+  0:  STATUS_SUCCESS - 成功
+  1:  STATUS_INVALID_PARAMS - 参数无效
+  2:  STATUS_PASSWORD - 密码错误
+  3:  STATUS_DHCP_IP - 获取IP地址失败
+  4:  STATUS_WIFI_SCAN - WiFi扫描失败
+  5:  STATUS_NEGOTIATE_SECRET_KEY - 密钥协商失败
+  6:  STATUS_GATT_WRITE - GATT写入失败
+  7:  STATUS_TIMEOUT - 操作超时
+  8:  STATUS_BT_POWER_OFF - 蓝牙未开启
+  9:  STATUS_LOCATION_DISABLE - 定位未开启
+
+7.2 超时处理
+  - 连接超时: 10秒
+  - 密钥协商超时: 10秒
+  - 配置超时: 50秒
+
+  超时处理:
+    1. 取消超时定时器
+    2. 关闭蓝牙连接
+    3. 调用错误回调
+
+7.3 蓝牙状态检查
+  定时器每秒检查一次:
+    - 调用getBluetoothAdapterState()
+    - 检查available字段
+    - 如果!available，触发STATUS_BT_POWER_OFF错误
+
+7.4 重试机制
+  连接失败重试:
+    - 最多重试5次
+    - 只在前4秒内重试（sec_intt <= 4）
+    - 每次重试递减retry计数
+
+
+====================================================================================================
+8. 常量定义
+====================================================================================================
+
+// 数据包标志位
+PACKET_FLAG_ENCRYPT_MASK:      0x80  // 加密标志
+PACKET_FLAG_ACK_MASK:          0x40  // ACK标志
+PACKET_FLAG_LAST_PACKET_MASK:  0x20  // 最后一包标志
+
+// 请求命令码
+PACKET_CMD_CONFIG_STA:         0x0A  // 配置STA模式
+PACKET_CMD_CONFIG_AP:          0x0B  // 配置AP模式
+PACKET_CMD_CONFIG_APSTA:       0x0C  // 配置AP+STA模式
+PACKET_CMD_QUERY_COFNIG:       0x0D  // 查询配置
+PACKET_CMD_WIFI_SCAN:          0x0E  // WiFi扫描
+PACKET_CMD_KEY_EXCHANGE:       0x0F  // 密钥交换
+PACKET_CMD_ACK:                0x10  // ACK
+
+// 响应命令码 (请求命令 | 0x80)
+PACKET_RESP_CMD_CONFIG_STA:    0x8A
+PACKET_RESP_CMD_CONFIG_AP:     0x8B
+PACKET_RESP_CMD_CONFIG_APSTA:  0x8C
+PACKET_RESP_CMD_QUERY_COFNIG:  0x8D
+PACKET_RESP_CMD_WIFI_SCAN:     0x8E
+PACKET_RESP_CMD_KEY_EXCHANGE:  0x8F
+PACKET_RESP_CMD_ACK:           0x90
+
+// TLV类型 - 请求
+PACKET_TLV_TYPE_AP_SSID:           0x01
+PACKET_TLV_TYPE_AP_PASSWORD:       0x02
+PACKET_TLV_TYPE_AP_BSSID:          0x03
+PACKET_TLV_TYPE_SOFT_AP_SSID:      0x04
+PACKET_TLV_TYPE_SOFT_AP_PASSWORD:  0x05
+PACKET_TLV_TYPE_SOFT_AP_MAX_CN:    0x06
+PACKET_TLV_TYPE_SOFT_AP_AUTH_MODE: 0x07
+PACKET_TLV_TYPE_SOFT_AP_CHANNEL:   0x08
+PACKET_TLV_TYPE_PUB_KEY:           0x09
+
+// TLV类型 - 响应
+PACKET_RESP_TLV_TYPE_ERROR_ID:        0x81
+PACKET_RESP_TLV_TYPE_IP_ADDR:         0x82
+PACKET_RESP_TLV_TYPE_MAC:             0x83
+PACKET_RESP_TLV_TYPE_SOFTAP_IP_ADDR:  0x84
+PACKET_RESP_TLV_TYPE_SOFTAP_MAC:      0x85
+PACKET_RESP_TLV_TYPE_WIFI_SCAN_RESULT:0x86
+PACKET_RESP_TLV_TYPE_PUB_ENC_KEY:     0x87
+
+// 数据长度限制
+MAX_LENGHT_SSID:       32  // SSID最大长度
+MAX_LENGHT_PWD:        64  // 密码最大长度
+MAX_LENGHT_CUSTOMDATA: 64  // 自定义数据最大长度
+HEX_LENGTH_BSSID:      17  // BSSID字符串长度 (AA:BB:CC:DD:EE:FF)
+
+// 蓝牙UUID
+SERVICE_UUID:           1824  // 服务UUID
+CHARACTERISTIC_UUID:    2ABC  // 特征值UUID
+
+
+====================================================================================================
+附录: 完整配网流程示例
+====================================================================================================
+
+1. 用户选择WiFi，输入密码
+   ↓
+2. 点击"配置"按钮
+   ↓
+3. 调用 connect(deviceId)
+   ↓
+4. createBLEConnection(deviceId)
+   ↓
+5. getBLEDeviceServices(deviceId)
+   - 找到UUID包含"1824"的服务
+   ↓
+6. getBLEDeviceCharacteristics(deviceId, serviceId)
+   - 找到UUID包含"2ABC"的特征值
+   ↓
+7. notifyBLECharacteristicValueChange(...)
+   - 订阅特征值通知
+   ↓
+8. 触发 serviceFoundCallback(true)
+   ↓
+9. 调用 negotiateSecretKey(callback)
+   ↓
+10. RSAUtils.initKey()
+    - 生成1024位RSA密钥对
+    ↓
+11. 提取公钥，Base64解码
+    ↓
+12. 构建数据包:
+    CMD: 0x0F
+    TLV: Type=0x09, Value=公钥二进制
+    ↓
+13. encode(0x0F, false, null)
+    - 分包（不加密）
+    ↓
+14. gattWrite() 逐包发送
+    ↓
+15. 等待设备响应 (10秒超时)
+    ↓
+16. 接收响应 CMD=0x8F
+    ↓
+17. 解析TLV Type=0x87 (加密的AES密钥)
+    ↓
+18. RSAUtils.decryptByRsaPrikey()
+    - 用私钥解密得到16字节AES密钥
+    ↓
+19. 设置 encrypt=true, aesKey=解密的密钥
+    ↓
+20. 触发 onNegotiateSecretKeyCallback(result)
+    - result.getStatus() == 0 表示成功
+    ↓
+21. 构建 WiFi 配置参数
+    - SSID, Password, BSSID
+    ↓
+22. 调用 configureSta(params, callback)
+    ↓
+23. 构建数据包:
+    CMD: 0x0A
+    TLV:
+      Type=0x01, Value=SSID的UTF-8编码
+      Type=0x02, Value=Password的UTF-8编码
+      Type=0x03, Value=BSSID的6字节
+    ↓
+24. encode(0x0A, true, aesKey)
+    - AES-ECB加密所有TLV数据
+    - 分包
+    ↓
+25. gattWrite() 逐包发送
+    ↓
+26. 等待设备响应 (50秒超时)
+    ↓
+27. 接收响应 CMD=0x8A
+    ↓
+28. 检查加密标志，AES解密数据
+    ↓
+29. 解析TLV:
+    Type=0x81: Error ID (0=成功)
+    Type=0x83: MAC地址
+    Type=0x82: IP地址
+    ↓
+30. 触发 onConfigStaCallback(result)
+    - result.getStatus() == 0 表示配置成功
+    - result.getMac() 返回MAC地址
+    - result.getIpAddress() 返回IP地址
+    ↓
+31. 显示配置结果，断开连接
+
+
+====================================================================================================
+Flutter实现建议
+====================================================================================================
+
+1. 蓝牙库: flutter_blue_plus 或 flutter_reactive_ble
+
+2. 加密库:
+   - RSA: pointycastle
+   - AES: encrypt 或 flutter_tea
+
+3. 数据处理:
+   - 需要实现CRC8计算（查表法）
+   - 需要实现TLV编解码
+   - 需要实现数据包组装和解析
+
+4. 关键注意事项:
+   - UUID匹配要忽略大小写
+   - BSSID字符串要去掉冒号后hex解码
+   - AES-ECB模式需要PKCS7填充
+   - 序列号(SEQ)和包序号(NO)的区别
+   - 最后一包FLAG是0x20，非最后一包才是0x00
+
+5. 测试建议:
+   - 先实现数据包收发（不加密）
+   - 再实现RSA密钥交换
+   - 最后实现AES加密通信
+   - 使用日志记录每个步骤的十六进制数据
+
+
+====================================================================================================
+文档结束
+====================================================================================================

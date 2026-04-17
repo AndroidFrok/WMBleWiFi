@@ -20,13 +20,34 @@ public class RSAUtils {
     private static final String PUBLIC_KEY = "RSAPublicKey";
     private static final String PRIVATE_KEY = "RSAPrivateKey";
 
-    //获得公钥
+    /**
+     * 获得公钥 - PKCS#1格式
+     * 小程序使用JSEncrypt生成的密钥对，公钥格式为PKCS#1（BEGIN RSA PUBLIC KEY），
+     * 提取方式为去除PEM头尾后Base64解码，得到的是PKCS#1 DER编码的公钥。
+     * Java的RSAPublicKey.getEncoded()返回的是X.509 SubjectPublicKeyInfo格式，
+     * 需要从中提取出PKCS#1格式的公钥才能与设备兼容。
+     */
     public static byte[] getPublicKey(Map<String, Object> keyMap) throws Exception {
-        //获得map中的公钥对象 转为key对象
-        Key key = (Key) keyMap.get(PUBLIC_KEY);
-        //byte[] publicKey = key.getEncoded();
-        //编码返回字符串
-        return (key.getEncoded());
+        RSAPublicKey publicKey = (RSAPublicKey) keyMap.get(PUBLIC_KEY);
+        // Java返回X.509 SubjectPublicKeyInfo格式，需要提取内部的PKCS#1格式
+        byte[] x509Encoded = publicKey.getEncoded();
+        Log.d(TAG, "[RSA] X.509 SubjectPublicKeyInfo length: " + x509Encoded.length);
+        Log.d(TAG, "[RSA] X.509 data: " + HexUtils.formatHexString(x509Encoded, ' '));
+
+        // 使用BouncyCastle提取PKCS#1格式公钥
+        // SubjectPublicKeyInfo结构: SEQUENCE { AlgorithmIdentifier, BIT STRING { RSAPublicKey } }
+        // BIT STRING的第一个字节是unused bits count（RSA密钥为0），后面才是PKCS#1 RSAPublicKey
+        org.bouncycastle.asn1.x509.SubjectPublicKeyInfo spki =
+                org.bouncycastle.asn1.x509.SubjectPublicKeyInfo.getInstance(x509Encoded);
+        byte[] rawKeyBytes = spki.getPublicKeyData().getBytes();
+
+        // 跳过第一个字节（BIT STRING的unused bits count，对RSA密钥始终为0）
+        byte[] pkcs1Key = new byte[rawKeyBytes.length - 1];
+        System.arraycopy(rawKeyBytes, 1, pkcs1Key, 0, pkcs1Key.length);
+
+        Log.d(TAG, "[RSA] PKCS#1 RSAPublicKey length: " + pkcs1Key.length);
+        Log.d(TAG, "[RSA] PKCS#1 data: " + HexUtils.formatHexString(pkcs1Key, ' '));
+        return pkcs1Key;
     }
 
     //获得私钥

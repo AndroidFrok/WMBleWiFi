@@ -5,6 +5,7 @@ import android.bluetooth.BluetoothDevice;
 import android.bluetooth.BluetoothGatt;
 import android.bluetooth.BluetoothGattCallback;
 import android.bluetooth.BluetoothGattCharacteristic;
+import android.bluetooth.BluetoothGattDescriptor;
 import android.bluetooth.BluetoothGattService;
 import android.bluetooth.BluetoothProfile;
 import android.bluetooth.le.BluetoothLeScanner;
@@ -26,12 +27,12 @@ import com.winnnermicro.blewifilibrary.utils.HexUtils;
 import com.winnnermicro.blewifilibrary.utils.RSAUtils;
 
 import java.io.UnsupportedEncodingException;
-import java.util.Date;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Timer;
 import java.util.TimerTask;
+import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -375,7 +376,7 @@ public class BleWiFiClient {
                 Log.e(TAG, "[GATT_WRITE] writeCharacteristic 返回 false");
                 return false;
             }
-            mWriteLock.wait(1000);
+            mWriteLock.wait(5000);
             int n = mCharacterChanged.getAndDecrement();
             if(n == 0)
             {
