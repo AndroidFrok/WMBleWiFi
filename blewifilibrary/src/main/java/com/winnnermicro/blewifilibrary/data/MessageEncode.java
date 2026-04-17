@@ -7,6 +7,7 @@ import com.winnnermicro.blewifilibrary.model.BleWiFiConfigStaResult;
 import com.winnnermicro.blewifilibrary.model.BleWiFiBaseResult;
 import com.winnnermicro.blewifilibrary.model.BleWiFiNegotiateSecretKeyResult;
 import com.winnnermicro.blewifilibrary.utils.AESUtils;
+import com.winnnermicro.blewifilibrary.utils.HexUtils;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -127,29 +128,43 @@ public class MessageEncode {
                 flag = packet.flag;
             }
             byte[] allData = outputStream.toByteArray();
+            Log.d(TAG, "[DECODE] 原始数据长度: " + allData.length + ", 数据: " + HexUtils.formatHexString(allData, ' '));
+            Log.d(TAG, "[DECODE] 加密标志: " + String.format("0x%02X", flag) + ", ENCRYPT_MASK=" + MessagePacket.PACKET_FLAG_ENCRYPT_MASK);
             if((flag & MessagePacket.PACKET_FLAG_ENCRYPT_MASK) != 0){
+                Log.d(TAG, "[DECODE] 数据已加密, 使用AES密钥解密");
                 allData = AESUtils.Decrypt(allData, aesKey);
                 if(allData == null){
+                    Log.e(TAG, "[DECODE] AES解密失败, 返回null");
                     return null;
                 }
+                Log.d(TAG, "[DECODE] AES解密成功, 解密后长度: " + allData.length);
+            } else {
+                Log.d(TAG, "[DECODE] 数据未加密");
             }
+            Log.d(TAG, "[DECODE] 解密/原始数据: " + HexUtils.formatHexString(allData, ' '));
             int i = 0;
             mObjects.clear();
+            Log.d(TAG, "[DECODE] 开始TLV解析:");
             while (i < allData.length){
                 int type = allData[i++] & 0xFF;
                 int length = allData[i++] & 0xFF;
+                Log.d(TAG, "[DECODE] TLV: type=0x" + String.format("%02X", type) + ", length=" + length + ", 剩余数据长度=" + (allData.length - i));
                 if(allData.length >= i + length)
                 {
                     byte[] typePayload = new byte[length];
                     System.arraycopy(allData, i, typePayload, 0, length);
+                    Log.d(TAG, "[DECODE] TLV数据: " + HexUtils.formatHexString(typePayload, ' '));
                     putBytesValue(type, typePayload);
                     i += length;
                 }
                 else
                 {
+                    Log.e(TAG, "[DECODE] TLV解析错误: 数据长度不足, 需要" + length + "字节, 实际剩余" + (allData.length - i) + "字节");
                     return null;
                 }
             }
+            Log.d(TAG, "[DECODE] TLV解析完成, 共解析了" + mObjects.size() + "个对象");
+            Log.d(TAG, "[DECODE] mObjects keys: " + getObjectKeys());
 
             switch (messagePacketList.get(0).cmd & 0xFF){
                 case MessagePacket.PACKET_RESP_CMD_CONFIG_STA:
@@ -172,6 +187,15 @@ public class MessageEncode {
             }
         }
         return result;
+    }
+
+    private String getObjectKeys() {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < mObjects.size(); i++) {
+            if (i > 0) sb.append(", ");
+            sb.append(String.format("0x%02X", mObjects.keyAt(i)));
+        }
+        return sb.toString();
     }
 
 }

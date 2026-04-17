@@ -80,29 +80,84 @@ public class RSAUtils {
     public static byte[] decryptByRsaPrikey(Map<String, Object> keyMap, byte[] cipherText) {
         try {
             AESUtils.initialize();
-            Cipher cipher = Cipher.getInstance("RSA/NONE/PKCS1Padding", "BC");
-            //开始解密
-            cipher.init(Cipher.DECRYPT_MODE, (RSAPrivateKey)keyMap.get(PRIVATE_KEY));
-            //Log.d(TAG,"Receive aes encrypted key: " + HexUtils.formatHexString(cipherText, ' '));
+            Log.d(TAG, "[RSA] 开始RSA解密");
+            Log.d(TAG, "[RSA] 加密数据长度: " + (cipherText != null ? cipherText.length : 0));
+            if (cipherText != null && cipherText.length > 0) {
+                Log.d(TAG, "[RSA] 加密数据: " + HexUtils.formatHexString(cipherText, ' '));
+            }
+
+            Object keyObj = keyMap.get(PRIVATE_KEY);
+            if (keyObj == null) {
+                Log.e(TAG, "[RSA] 错误: 私钥对象为null");
+                return null;
+            }
+            Log.d(TAG, "[RSA] 私钥类型: " + keyObj.getClass().getName());
+
+            if (!(keyObj instanceof RSAPrivateKey)) {
+                Log.e(TAG, "[RSA] 错误: 密钥不是RSAPrivateKey类型");
+                return null;
+            }
+
+            RSAPrivateKey privateKey = (RSAPrivateKey) keyObj;
+            Log.d(TAG, "[RSA] RSA私钥模数长度: " + (privateKey.getModulus() != null ? privateKey.getModulus().bitLength() : 0) + " 位");
+
+            Cipher cipher = Cipher.getInstance("RSA/ECB/PKCS1Padding", "BC");
+            cipher.init(Cipher.DECRYPT_MODE, privateKey);
+
+            int expectedBlockSize = (privateKey.getModulus().bitLength() / 8);
+            Log.d(TAG, "[RSA] 期望RSA解密块大小: " + expectedBlockSize + " 字节");
+
+            if (cipherText == null || cipherText.length == 0) {
+                Log.e(TAG, "[RSA] 错误: 加密数据为空");
+                return null;
+            }
+
+            if (cipherText.length != expectedBlockSize) {
+                Log.w(TAG, "[RSA] 警告: 加密数据长度(" + cipherText.length + ")与期望块大小(" + expectedBlockSize + ")不匹配");
+            }
+
             byte[] plainText = cipher.doFinal(cipherText);
-            //Log.d(TAG,"aes key: " + HexUtils.formatHexString(plainText, ' '));
+            Log.d(TAG, "[RSA] 解密成功, AES密钥长度: " + (plainText != null ? plainText.length : 0));
+            if (plainText != null && plainText.length > 0) {
+                Log.d(TAG, "[RSA] AES密钥数据: " + HexUtils.formatHexString(plainText, ' '));
+            }
             return plainText;
         }
         catch (Exception ex)
         {
+            Log.e(TAG, "[RSA] RSA解密异常: " + ex.getMessage());
             ex.printStackTrace();
             return null;
         }
     }
     public static byte[] encryptByPubkey( Map<String, Object> keyMap, byte[] cipherText ) {
         try {
-            //RSA加密
             AESUtils.initialize();
-            Cipher cipher = Cipher.getInstance("RSA/NONE/PKCS1Padding", "BC");
-            cipher.init(Cipher.ENCRYPT_MODE, (RSAPublicKey)keyMap.get(PUBLIC_KEY));
+            Log.d(TAG, "[RSA] 开始RSA加密");
+            Log.d(TAG, "[RSA] 原始数据长度: " + (cipherText != null ? cipherText.length : 0));
+            if (cipherText != null && cipherText.length > 0) {
+                Log.d(TAG, "[RSA] 原始数据: " + HexUtils.formatHexString(cipherText, ' '));
+            }
+
+            Object keyObj = keyMap.get(PUBLIC_KEY);
+            if (keyObj == null) {
+                Log.e(TAG, "[RSA] 错误: 公钥对象为null");
+                return null;
+            }
+
+            if (!(keyObj instanceof RSAPublicKey)) {
+                Log.e(TAG, "[RSA] 错误: 密钥不是RSAPublicKey类型");
+                return null;
+            }
+
+            RSAPublicKey publicKey = (RSAPublicKey) keyObj;
+            Cipher cipher = Cipher.getInstance("RSA/ECB/PKCS1Padding", "BC");
+            cipher.init(Cipher.ENCRYPT_MODE, publicKey);
             byte[] outStr = cipher.doFinal(cipherText);
+            Log.d(TAG, "[RSA] 加密成功, 加密后长度: " + (outStr != null ? outStr.length : 0));
             return outStr;
         } catch (Exception ex) {
+            Log.e(TAG, "[RSA] RSA加密异常: " + ex.getMessage());
             ex.printStackTrace();
             return null;
         }
