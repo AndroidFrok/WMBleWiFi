@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<androidx.preference.PreferenceScreen xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    app:iconSpaceReserved="false">
+    <com.winnnermicro.wmblewifi.ui.preference.MyPreferenceCategory
+        app:iconSpaceReserved="false"
+        app:key="@string/settings_category_blewifi_key"
+        app:title="@string/settings_category_blewifi_title">
+        <com.winnnermicro.wmblewifi.ui.preference.MyEditTextPreference
+            android:hint="@string/settings_org_id_hint"
+            app:iconSpaceReserved="false"
+            app:key="@string/settings_org_id_key"
+            app:title="@string/settings_org_id_title"
+            android:layout="@layout/my_preference" />
+    </com.winnnermicro.wmblewifi.ui.preference.MyPreferenceCategory>
+
+    <com.winnnermicro.wmblewifi.ui.preference.MyPreferenceCategory
+        app:iconSpaceReserved="false"
+        app:title="@string/settings_category_version_title">
+        <com.winnnermicro.wmblewifi.ui.preference.MyPreference
+            app:iconSpaceReserved="false"
+            app:key="@string/settings_app_ver_key"
+            app:title="@string/settings_app_ver_title"
+            android:layout="@layout/my_preference"/>
+        <com.winnnermicro.wmblewifi.ui.preference.MyPreference
+            app:iconSpaceReserved="false"
+            app:key="@string/settings_blewifi_ver_key"
+            app:title="@string/settings_blewifi_ver_title"
+            android:layout="@layout/my_preference"/>
+    </com.winnnermicro.wmblewifi.ui.preference.MyPreferenceCategory>
+</androidx.preference.PreferenceScreen>

@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="colorPrimary">#F0F0F0</color>
+    <color name="colorPrimaryDark">#F2F2F2</color>
+    <color name="textColorPrimary">#333333</color>
+    <color name="colorAccent">#D81B60</color>
+    <color name="colorBtnNormal">#77BD9B</color>
+    <color name="colorBtnDown">#339966</color>
+    <color name="decolratiion">#E6E6E6</color>
+    <color name="tableItemBack">#FFFFFF</color>
+    <color name="configButtonText">#FFFFFF</color>
+    <color name="tableBack">#F0F0F0</color>
+    <color name="scanItemText">#333333</color>
+    <color name="preferenceCategoryText">#666666</color>
+    <color name="preferenceSummary">#999999</color>
+    <color name="wifi2_4G">#394EFA</color>
+</resources>

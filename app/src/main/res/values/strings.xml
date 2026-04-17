@@ -1,0 +1,21 @@
+<resources>
+    <string name="app_name">WMBleWiFi</string>
+    <string name="settings_title">Settings Dialog</string>
+    <string name="device_title">Device Config</string>
+    <string name="main_menu_settings">Settings</string>
+    <string name="settings_category_blewifi_key">settings_category_blewifi</string>
+    <string name="settings_category_blewifi_title">BleWiFi</string>
+    <string name="settings_org_id_hint">Organization ID is</string>
+    <string name="settings_org_id_key">settings_org_id</string>
+    <string name="settings_org_id_title">Organization ID</string>
+    <string name="settings_org_id_invalid_msg">Please input a hex string</string>
+    <string name="settings_org_id_invalid_range_msg">Please input a hex string between 0 and 0xFFFF</string>
+
+    <string name="settings_category_version_title">Versions</string>
+    <string name="settings_app_ver_key">settings_app_ver</string>
+    <string name="settings_app_ver_title">App Version</string>
+    <string name="settings_blewifi_ver_key">settings_blewifi_ver</string>
+    <string name="settings_blewifi_ver_title">BleWiFi Version</string>
+    <string name="title_activity_settings2">Settings</string>
+
+</resources>

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+
+<!--    <gradient-->
+<!--        android:startColor="@color/decolratiion"-->
+<!--        android:centerColor="@color/decolratiion"-->
+<!--        android:endColor="@color/decolratiion"-->
+<!--        android:type="linear" />-->
+    <solid android:color="@color/decolratiion" />
+    <size android:height="1dp" />
+</shape>
